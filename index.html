@@ -187,10 +187,10 @@
             const earL2 = earL1.clone(); char2.add(earL2); const earR2 = earR1.clone(); char2.add(earR2);
             // Roller Skates (4 small neon wheels attached to base side)
             const skateWheelGeo = new THREE.CylinderGeometry(0.3, 0.3, 0.2, 8);
-            skateWheelGeo.rotation.x = Math.PI/2;
             const skaterMat = new THREE.MeshStandardMaterial({color: 0x00ffff});
             for(let i = 0; i < 4; i++) {
                 const sw = new THREE.Mesh(skateWheelGeo, skaterMat);
+                sw.rotation.x = Math.PI/2;
                 sw.position.set(i < 2 ? 1.6 : -1.6, -0.2, (i % 2 === 0) ? 1 : -1);
                 char2.add(sw);
             }
