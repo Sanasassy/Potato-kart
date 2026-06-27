@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Potato Kart Smash</title>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: 'Arial', sans-serif; background: #111; }
+        #canvas-container { width: 100vw; height: 100vh; }
+        #ui {
+            position: absolute; top: 20px; left: 20px; color: white;
+            background: rgba(0,0,0,0.6); padding: 15px; border-radius: 10px;
+            pointer-events: none; box-shadow: 0 0 10px rgba(255,255,255,0.2);
+        }
+        h1 { margin: 0 0 10px 0; font-size: 20px; color: #ffeb3b; text-shadow: 2px 2px #000; }
+        .controls { font-size: 12px; color: #bbb; line-height: 1.5; }
+        #lap-counter { position: absolute; top: 20px; right: 20px; color: #fff; font-size: 24px; font-weight: bold; background: rgba(0,0,0,0.6); padding: 10px 20px; border-radius: 10px; }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+    <div id="ui">
+        <h1>🥔 Potato Kart Smash</h1>
+        <div class="controls">
+            <strong>Drive:</strong> Arrow Keys / WASD<br>
+            <strong>Switch Character:</strong><br>
+            [1] Pink Hijabi Rabbit 🐰<br>
+            [2] Maroon Skater Hijabi Rabbit 🛼<br>
+            [3] Buff Monkey 🐒
+        </div>
+    </div>
+    <div id="lap-counter">Round: <span id="round-num">1</span></div>
+    <div id="canvas-container"></div>
+
+    <script>
+        // --- Game Setup ---
+        const container = document.getElementById('canvas-container');
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0xa0e0ff);
+        scene.fog = new THREE.FogExp2(0xa0e0ff, 0.015);
+
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        container.appendChild(renderer.domElement);
+
+        // --- Lights ---
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+        scene.add(ambientLight);
+        const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        dirLight.position.set(50, 100, 50);
+        dirLight.castShadow = true;
+        scene.add(dirLight);
+
+        // --- Game State Variables ---
+        let round = 1;
+        let activeCharIndex = 0;
+        const trackRadius = 50;
+        const trackWidth = 14;
+        
+        // Physics variables for kart
+        let kart = new THREE.Group();
+        scene.add(kart);
+        let speed = 0;
+        let angle = 0;
+        const maxSpeed = 0.8;
+        const acceleration = 0.03;
+        const friction = 0.95;
+        const turnSpeed = 0.04;
+
+        // Input handling
+        const keys = { ArrowUp: false, ArrowDown: false, ArrowLeft: false, ArrowRight: false, w: false, s: false, a: false, d: false };
+        window.addEventListener('keydown', (e) => { 
+            if(keys.hasOwnProperty(e.key)) keys[e.key] = true;
+            if(e.key === '1') switchCharacter(0);
+            if(e.key === '2') switchCharacter(1);
+            if(e.key === '3') switchCharacter(2);
+        });
+        window.addEventListener('keyup', (e) => { if(keys.hasOwnProperty(e.key)) keys[e.key] = false; });
+
+        // --- Environment Creator ---
+        let trackMesh;
+        const propsGroup = new THREE.Group();
+        scene.add(propsGroup);
+
+        function generateTrack(roundNum) {
+            if(trackMesh) scene.remove(trackMesh);
+            
+            // Cycle track themes based on round
+            const trackColors = [0x555555, 0x3d662d, 0x6d4c41]; 
+            const innerColors = [0x81c784, 0xd4e157, 0xffb74d];
+            const currentTheme = (roundNum - 1) % 3;
+
+            // Track Ground Plane
+            const geometry = new THREE.RingGeometry(trackRadius - trackWidth/2, trackRadius + trackWidth/2, 64);
+            const material = new THREE.MeshStandardMaterial({ color: trackColors[currentTheme], side: THREE.DoubleSide, roughness: 0.8 });
+            trackMesh = new THREE.Mesh(geometry, material);
+            trackMesh.rotation.x = Math.PI / 2;
+            trackMesh.receiveShadow = true;
+            scene.add(trackMesh);
+
+            // Inner/Outer grass color switch
+            scene.background = new THREE.Color(innerColors[currentTheme]);
+            scene.fog.color = new THREE.Color(innerColors[currentTheme]);
+
+            // Clear old props and spawn new random ones
+            while(propsGroup.children.length > 0){ propsGroup.remove(propsGroup.children[0]); }
+            spawnScatteredProps();
+        }
+
+        // --- The Centerpiece: Big Cute Potato ---
+        function createBigPotato() {
+            const potatoGroup = new THREE.Group();
+            
+            // Body
+            const bodyGeo = new THREE.SphereGeometry(6, 32, 32);
+            bodyGeo.scale(1.2, 1, 1); // Make it potato shaped
+            const potatoMat = new THREE.MeshStandardMaterial({ color: 0xc68a4c, roughness: 0.9 });
+            const body = new THREE.Mesh(bodyGeo, potatoMat);
+            body.position.y = 5;
+            body.castShadow = true;
+            potatoGroup.add(body);
+
+            // Blush Cheeks
+            const cheekGeo = new THREE.SphereGeometry(0.8, 16, 16);
+            const cheekMat = new THREE.MeshBasicMaterial({ color: 0xff8a80 });
+            const cheekL = new THREE.Mesh(cheekGeo, cheekMat);
+            cheekL.position.set(4, 5, 4.5);
+            const cheekR = cheekL.clone();
+            cheekR.position.x = -4;
+            potatoGroup.add(cheekL, cheekR);
+
+            // Cute Kawaii Eyes
+            const eyeGeo = new THREE.SphereGeometry(0.5, 16, 16);
+            const eyeMat = new THREE.MeshBasicMaterial({ color: 0x222222 });
+            const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
+            eyeL.position.set(2, 6, 5.5);
+            const eyeR = eyeL.clone();
+            eyeR.position.x = -2;
+            potatoGroup.add(eyeL, eyeR);
+
+            potatoGroup.position.set(0, 0, 0);
+            scene.add(potatoGroup);
+        }
+
+        // --- Avatars Builder ---
+        const characters = [];
+
+        function createAvatars() {
+            const kartBaseGeo = new THREE.BoxGeometry(3, 0.5, 4);
+            const kartMat = new THREE.MeshStandardMaterial({ color: 0x333333 });
+
+            // 1. Pink Hijabi Rabbit
+            const char1 = new THREE.Group();
+            const base1 = new THREE.Mesh(kartBaseGeo, kartMat); base1.castShadow = true; char1.add(base1);
+            
+            // Rabbit Body & Head
+            const head1 = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 16), new THREE.MeshStandardMaterial({color: 0xffffff}));
+            head1.position.y = 2; char1.add(head1);
+            // Pink Hijab
+            const hijab1 = new THREE.Mesh(new THREE.SphereGeometry(1.1, 16, 16), new THREE.MeshStandardMaterial({color: 0xff80ab}));
+            hijab1.position.set(0, 2, -0.1); char1.add(hijab1);
+            // Pink Dress with Zip (represented by golden line)
+            const dress1 = new THREE.Mesh(new THREE.ConeGeometry(1.2, 1.5, 16), new THREE.MeshStandardMaterial({color: 0xff4081}));
+            dress1.position.y = 1; char1.add(dress1);
+            const zip = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1, 0.1), new THREE.MeshBasicMaterial({color: 0xffd700}));
+            zip.position.set(0, 1, 1.1); char1.add(zip);
+            // Cute Ears sticking out/under hijab layout
+            const earL1 = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.2, 1.5), new THREE.MeshStandardMaterial({color: 0xffffff}));
+            earL1.position.set(0.4, 3, 0); earL1.rotation.z = -0.2; char1.add(earL1);
+            const earR1 = earL1.clone(); earR1.position.x = -0.4; earR1.rotation.z = 0.2; char1.add(earR1);
+
+            // 2. Maroon Skater Hijabi Rabbit
+            const char2 = new THREE.Group();
+            const base2 = new THREE.Mesh(kartBaseGeo, kartMat); base2.castShadow = true; char2.add(base2);
+            
+            const head2 = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 16), new THREE.MeshStandardMaterial({color: 0xffffff}));
+            head2.position.y = 2; char2.add(head2);
+            // Maroon Hijab & Dress
+            const hijab2 = new THREE.Mesh(new THREE.SphereGeometry(1.1, 16, 16), new THREE.MeshStandardMaterial({color: 0x800020}));
+            hijab2.position.set(0, 2, -0.1); char2.add(hijab2);
+            const dress2 = new THREE.Mesh(new THREE.ConeGeometry(1.2, 1.5, 16), new THREE.MeshStandardMaterial({color: 0x800020}));
+            dress2.position.y = 1; char2.add(dress2);
+            // Ears
+            const earL2 = earL1.clone(); char2.add(earL2); const earR2 = earR1.clone(); char2.add(earR2);
+            // Roller Skates (4 small neon wheels attached to base side)
+            const skateWheelGeo = new THREE.CylinderGeometry(0.3, 0.3, 0.2, 8);
+            skateWheelGeo.rotation.x = Math.PI/2;
+            const skaterMat = new THREE.MeshStandardMaterial({color: 0x00ffff});
+            for(let i = 0; i < 4; i++) {
+                const sw = new THREE.Mesh(skateWheelGeo, skaterMat);
+                sw.position.set(i < 2 ? 1.6 : -1.6, -0.2, (i % 2 === 0) ? 1 : -1);
+                char2.add(sw);
+            }
+
+            // 3. Buff Monkey in Black Shorts
+            const char3 = new THREE.Group();
+            const base3 = new THREE.Mesh(kartBaseGeo, kartMat); base3.castShadow = true; char3.add(base3);
+            
+            // Monkey Head
+            const mHead = new THREE.Mesh(new THREE.SphereGeometry(0.9, 16, 16), new THREE.MeshStandardMaterial({color: 0x5d4037}));
+            mHead.position.y = 2.2; char3.add(mHead);
+            // Muscular Torso (Big brown sphere chest)
+            const mChest = new THREE.Mesh(new THREE.SphereGeometry(1.3, 16, 16), new THREE.MeshStandardMaterial({color: 0x5d4037}));
+            mChest.position.y = 1.4; mChest.scale.set(1.3, 1, 0.9); char3.add(mChest);
+            // Buff Arms
+            const armGeo = new THREE.SphereGeometry(0.5, 12, 12);
+            const armL = new THREE.Mesh(armGeo, new THREE.MeshStandardMaterial({color: 0x5d4037})); armL.position.set(1.5, 1.6, 0); char3.add(armL);
+            const armR = armL.clone(); armR.position.x = -1.5; char3.add(armR);
+            // Black Shorts
+            const shorts = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 0.6, 16), new THREE.MeshStandardMaterial({color: 0x111111}));
+            shorts.position.y = 0.6; char3.add(shorts);
+
+            characters.push(char1, char2, char3);
+        }
+
+        function switchCharacter(index) {
+            activeCharIndex = index;
+            // Clear current models inside kart group
+            while(kart.children.length > 0){ kart.remove(kart.children[0]); }
+            // Add selected character model
+            kart.add(characters[activeCharIndex]);
+        }
+
+        // --- Props Generator ---
+        function spawnScatteredProps() {
+            // Helper matrix array to distribute assets around track randomly
+            for(let i = 0; i < 60; i++) {
+                const angle = (i / 60) * Math.PI * 2 + (Math.random() * 0.1);
+                // Distribute items inside or outside the track border
+                const offset = (Math.random() > 0.5 ? 1 : -1) * (trackWidth / 2 + 4 + Math.random() * 6);
+                const radius = trackRadius + offset;
+                
+                const x = Math.cos(angle) * radius;
+                const z = Math.sin(angle) * radius;
+
+                const propType = Math.floor(Math.random() * 9);
+                let meshProp = new THREE.Group();
+
+                switch(propType) {
+                    case 0: // Black dustbin
+                        meshProp = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.6, 2, 12), new THREE.MeshStandardMaterial({color: 0x222222, roughness: 0.5}));
+                        meshProp.position.y = 1;
+                        break;
+                    case 1: // Bag of fallen potatoes
+                        meshProp = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 8), new THREE.MeshStandardMaterial({color: 0x8d6e63, roughness: 1}));
+                        meshProp.scale.set(1, 1.4, 1);
+                        meshProp.position.y = 0.8;
+                        break;
+                    case 2: // Flowers
+                        meshProp = new THREE.Mesh(new THREE.SphereGeometry(0.4, 8, 8), new THREE.MeshStandardMaterial({color: 0xffeb3b}));
+                        const petal = new THREE.Mesh(new THREE.SphereGeometry(0.5, 8, 8), new THREE.MeshStandardMaterial({color: 0xe91e63}));
+                        petal.position.y = 0.3; meshProp.add(petal);
+                        meshProp.position.y = 0.2;
+                        break;
+                    case 3: // Cute Pink Hearts
+                        meshProp = new THREE.Mesh(new THREE.ConeGeometry(0.6, 1.2, 4), new THREE.MeshStandardMaterial({color: 0xff4081}));
+                        meshProp.rotation.x = Math.PI;
+                        meshProp.position.y = 1.5;
+                        break;
+                    case 4: // Dumbbells
+                        meshProp = new THREE.Group();
+                        const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 1.5), new THREE.MeshStandardMaterial({color: 0xcccccc}));
+                        bar.rotation.z = Math.PI/2;
+                        const weightL = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 0.3), new THREE.MeshStandardMaterial({color: 0x333333}));
+                        weightL.position.x = -0.7; weightL.rotation.z = Math.PI/2;
+                        const weightR = weightL.clone(); weightR.position.x = 0.7;
+                        meshProp.add(bar, weightL, weightR);
+                        meshProp.position.y = 0.4;
+                        break;
+                    case 5: // Football
+                        meshProp = new THREE.Mesh(new THREE.SphereGeometry(0.7, 12, 12), new THREE.MeshStandardMaterial({color: 0xffffff, roughness: 0.2}));
+                        meshProp.position.y = 0.7;
+                        break;
+                    case 6: // Basketball
+                        meshProp = new THREE.Mesh(new THREE.SphereGeometry(0.7, 12, 12), new THREE.MeshStandardMaterial({color: 0xff9800, roughness: 0.6}));
+                        meshProp.position.y = 0.7;
+                        break;
+                    case 7: // Scrabble Tiles
+                        meshProp = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.2, 1.2), new THREE.MeshStandardMaterial({color: 0xffecb3, roughness: 0.9}));
+                        meshProp.position.y = 0.1;
+                        meshProp.rotation.y = Math.random() * Math.PI;
+                        break;
+                    case 8: // Badminton Racket
+                        meshProp = new THREE.Group();
+                        const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.8), new THREE.MeshStandardMaterial({color: 0xffffff}));
+                        const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.04, 8, 16), new THREE.MeshStandardMaterial({color: 0xff0000}));
+                        hoop.position.y = 1;
+                        meshProp.add(handle, hoop);
+                        meshProp.rotation.z = Math.PI / 3;
+                        meshProp.position.y = 0.3;
+                        break;
+                }
+                meshProp.position.x = x;
+                meshProp.position.z = z;
+                meshProp.castShadow = true;
+                propsGroup.add(meshProp);
+            }
+        }
+
+        // --- Initialization ---
+        createBigPotato();
+        createAvatars();
+        switchCharacter(0); // Set default starting character
+        generateTrack(round);
+
+        // Position Kart safely at race start line
+        kart.position.set(trackRadius, 0.5, 0);
+
+        // --- Game Loop ---
+        let checkpointPassed = false;
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Driving Physics Controls
+            if (keys.ArrowUp || keys.w) speed += acceleration;
+            if (keys.ArrowDown || keys.s) speed -= acceleration;
+            
+            speed *= friction; // apply environment drag
+            if (Math.abs(speed) < 0.001) speed = 0;
+            speed = Math.max(-maxSpeed/2, Math.min(maxSpeed, speed)); // cap max speeds
+
+            if (keys.ArrowLeft || keys.a) angle += turnSpeed * (speed / maxSpeed + 0.2);
+            if (keys.ArrowRight || keys.d) angle -= turnSpeed * (speed / maxSpeed + 0.2);
+
+            // Move Kart
+            kart.position.x += Math.sin(angle) * speed;
+            kart.position.z += Math.cos(angle) * speed;
+            kart.rotation.y = angle;
+
+            // Simple Auto Track/Round progression logic based on positions
+            // Track half lap checkpoint
+            if(kart.position.x < -trackRadius + 10 && Math.abs(kart.position.z) < 15) {
+                checkpointPassed = true;
+            }
+            // Lap complete cross line (Back to X = trackRadius area)
+            if(checkpointPassed && kart.position.x > trackRadius - 10 && Math.abs(kart.position.z) < 15) {
+                round++;
+                document.getElementById('round-num').innerText = round;
+                generateTrack(round); // Mutate layout dynamically
+                checkpointPassed = false;
+            }
+
+            // Smooth Camera Follow system
+            const camOffset = new THREE.Vector3(0, 7, -14).applyQuaternion(kart.quaternion);
+            camera.position.copy(kart.position).add(camOffset);
+            camera.lookAt(kart.position.clone().add(new THREE.Vector3(0, 2, 0)));
+
+            renderer.render(scene, camera);
+        }
+
+        // Window Resizing
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
